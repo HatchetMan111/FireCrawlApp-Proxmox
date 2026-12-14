@@ -219,6 +219,10 @@ async function refreshAll() {
 // Rendert NICHT zwischendurch, damit der drehende Button sichtbar bleibt.
 async function checkProduct(id, btn) {
   const before = (productsCache.find((p) => p.id === id) || {}).last_checked || null;
+  const origLabel = btn ? btn.innerHTML : null;
+  const restore = () => {
+    if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = origLabel; }
+  };
   if (btn) {
     btn.disabled = true;
     btn.classList.add("checking");
@@ -228,7 +232,7 @@ async function checkProduct(id, btn) {
     await api(`/api/products/${id}/check`, { method: "POST" });
   } catch (err) {
     toast(`Fehler: ${err.message}`, "error");
-    if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+    restore();
     return;
   }
   toast("Prüfung läuft …");
@@ -240,14 +244,14 @@ async function checkProduct(id, btn) {
       const p = products.find((x) => x.id === id);
       if (p && (p.last_checked || null) !== before) {
         toast("Prüfung fertig.", "success");
-        if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+        restore();
         refreshAll();
         return;
       }
     } catch (e) { /* weiter pollen */ }
   }
   toast("Prüfung läuft noch – bitte später in der Liste schauen.", "info");
-  if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+  restore();
   refreshAll();
 }
 

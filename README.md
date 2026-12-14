@@ -191,7 +191,7 @@ FireCrawlApp ist eine installierbare **Progressive Web App**:
   kurzen Netz-Ausfällen sofort; API-Daten bleiben immer network-first
 - Mobile Optimierung: Produktliste wird auf schmalen Displays zu Karten, große Touch-Targets,
   Safe-Area-Support für Notch-Displays
-- Nach App-Updates einmal pull-to-refresh bzw. neu laden (Cache-Version steht in `static/sw.js`)
+- App-Updates kommen sofort an: HTML/`app.js`/`style.css` werden network-first geladen (Cache nur als Offline-Fallback)
 
 ## 🖥️ Lokale Entwicklung (ohne Proxmox)
 
