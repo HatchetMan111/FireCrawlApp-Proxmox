@@ -105,6 +105,16 @@
       <span></span>
       <span class="muted" style="grid-column:1/-1">Feld leer lassen = gespeicherten Key behalten. Mindestens ein Key beendet den Demo-Modus (bei Demo-Modus „auto“).</span>
 
+      <label for="set-tg-token">Telegram Bot-Token <span id="set-tg-state" class="key-state"></span></label>
+      <input type="password" id="set-tg-token" placeholder="123456789:ABC…" autocomplete="new-password">
+      <span id="set-tg-remove-row"><label class="check-row"><input type="checkbox" id="set-tg-remove"> Gespeicherten Token entfernen</label></span>
+      <span></span>
+
+      <label for="set-tg-chat">Telegram Chat-ID</label>
+      <input type="text" id="set-tg-chat" placeholder="z. B. 123456789" inputmode="numeric">
+      <span></span><span></span>
+      <span class="muted" style="grid-column:1/-1">Bot bei <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> erstellen, dem Bot eine Nachricht schicken, Chat-ID z. B. über <a href="https://t.me/userinfobot" target="_blank" rel="noopener">@userinfobot</a> ablesen. Alarm kommt, sobald ein Preis den Wunschpreis unterschreitet.</span>
+
       <label for="set-log-success">Ereignis-Log</label>
       <label class="check-row"><input type="checkbox" id="set-log-success" checked> Erfolgreiche Prüfungen (Preis unverändert) als ✅-Eintrag protokollieren</label>
       <span></span><span></span>
@@ -119,6 +129,7 @@
 
     <div class="modal-actions settings-actions">
       <button class="btn danger" id="demo-clear-btn">🧹 Demo-Produkte entfernen</button>
+      <button class="btn" id="tg-test-btn">📨 Telegram-Testnachricht</button>
       <button class="btn primary" id="settings-save">💾 Speichern &amp; prüfen</button>
     </div>
     <p class="muted" style="margin-top:10px">
@@ -141,6 +152,13 @@
       <label for="detail-note">📝 Notiz <span class="muted">(z.B. „Preis gilt pro Palette, nicht pro m²")</span></label>
       <textarea id="detail-note" rows="2" maxlength="2000" placeholder="Notiz zu diesem Produkt …"></textarea>
       <button class="btn" id="note-save">💾 Notiz speichern</button>
+    </div>
+    <div class="note-wrap">
+      <label for="detail-target">🎯 Wunschpreis (EUR) <span class="muted">Telegram-Alarm, sobald der Preis ≤ Ziel fällt. Leer oder 0 = kein Alarm.</span></label>
+      <div class="target-row">
+        <input type="number" id="detail-target" min="0" step="0.01" placeholder="z. B. 650">
+        <button class="btn" id="target-save">💾 Wunschpreis speichern</button>
+      </div>
     </div>
     <div class="modal-actions">
       <label class="detail-interval-label">Prüfintervall:

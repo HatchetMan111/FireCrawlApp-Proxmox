@@ -6,10 +6,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, demo, scheduler
+from . import db, demo, notify, scheduler
 from .config import CHECK_INTERVAL_MINUTES
 from .services import check_all, check_product, normalize_url, retailer_from_url
-from .settings_store import demo_active, status as settings_status
+from .settings_store import demo_active, telegram_chat_id, telegram_token, status as settings_status
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -33,6 +33,7 @@ class ProductCreate(BaseModel):
     url: str
     name: str = ""
     interval_hours: int | None = None
+    target_price: float | None = None
 
 
 class ProductUpdate(BaseModel):
@@ -40,6 +41,16 @@ class ProductUpdate(BaseModel):
     active: bool | None = None
     interval_hours: int | None = None
     note: str | None = None
+    target_price: float | None = None
+
+
+def _clean_target(value: float | None) -> float | None:
+    """Wunschpreis validieren: None/0 = kein Ziel (loeschen), sonst 0 < x < 10 Mio."""
+    if value is None or value == 0:
+        return None
+    if value < 0 or value >= 10_000_000:
+        raise HTTPException(status_code=400, detail="Wunschpreis muss zwischen 0 und 10.000.000 liegen")
+    return float(value)
 
 
 def _clamp_interval(hours: int | None) -> int | None:
@@ -53,6 +64,8 @@ class SettingsUpdate(BaseModel):
     tavily_api_key: str | None = None
     demo_mode: str | None = None
     log_success_events: bool | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
 
 
 def _spawn(coro) -> None:
@@ -100,7 +113,25 @@ async def update_settings(body: SettingsUpdate):
         db.set_setting("demo_mode", body.demo_mode or None)
     if body.log_success_events is not None:
         db.set_setting("log_success_events", "1" if body.log_success_events else "0")
+    if body.telegram_bot_token is not None:
+        db.set_setting("telegram_bot_token", body.telegram_bot_token.strip() or None)
+    if body.telegram_chat_id is not None:
+        db.set_setting("telegram_chat_id", body.telegram_chat_id.strip() or None)
     return settings_status()
+
+
+@app.post("/api/settings/telegram-test")
+async def telegram_test(body: SettingsUpdate):
+    """Testnachricht mit den (optional mitgeschickten) Werten aus dem Formular
+    oder den gespeicherten Einstellungen senden."""
+    token = (body.telegram_bot_token or "").strip() or telegram_token()
+    chat = (body.telegram_chat_id or "").strip() or telegram_chat_id()
+    ok, err = await notify.send_telegram(
+        "✅ Testnachricht: Dein Wunschpreis-Alarm per Telegram ist eingerichtet.",
+        token=token,
+        chat_id=chat,
+    )
+    return {"ok": ok, "error": err or None}
 
 
 @app.post("/api/demo/exit")
@@ -141,6 +172,9 @@ def _product_payload(p: dict) -> dict:
     return {
         **p,
         "active": bool(p["active"]),
+        "below_target": bool(
+            p.get("target_price") and p["last_price"] is not None and p["last_price"] <= p["target_price"]
+        ),
         "change_abs": change_abs,
         "change_pct": change_pct,
         "min_30d": min(prices) if prices else None,
@@ -176,10 +210,14 @@ async def add_product(body: ProductCreate):
         interval = _clamp_interval(body.interval_hours)
         if interval is not None:
             db.update_product(existing["id"], interval_hours=interval)
+        target = _clean_target(body.target_price)
+        if target is not None:
+            db.update_product(existing["id"], target_price=target, target_alerted=0)
         product = db.get_product(existing["id"])
         _spawn(check_product(product))
         return {"replaced_existing": True, **_product_payload(product)}
-    pid = db.create_product(url, body.name.strip()[:200], retailer_from_url(url))
+    target = _clean_target(body.target_price)
+    pid = db.create_product(url, body.name.strip()[:200], retailer_from_url(url), target_price=target)
     interval = _clamp_interval(body.interval_hours)
     if interval is not None:
         db.update_product(pid, interval_hours=interval)
@@ -201,6 +239,10 @@ def patch_product(pid: int, body: ProductUpdate):
         interval_hours=_clamp_interval(body.interval_hours),
         note=note,
     )
+    # Wunschpreis nur anfassen, wenn das Feld im Request vorkommt
+    # (0/leer = Ziel loeschen). Neuer Zielwert setzt den Alarm-Status zurueck.
+    if "target_price" in body.model_fields_set:
+        db.update_product(pid, target_price=_clean_target(body.target_price), target_alerted=0)
     return _product_payload(db.get_product(pid))
 
 

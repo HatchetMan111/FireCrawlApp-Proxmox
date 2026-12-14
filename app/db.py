@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS products (
   last_availability TEXT DEFAULT '',
   last_source TEXT DEFAULT '',
   last_checked TEXT,
+  target_price REAL,
+  target_alerted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS price_history (
@@ -72,6 +74,12 @@ def init_db() -> None:
             )
         if "note" not in cols:
             db.execute("ALTER TABLE products ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+        if "target_price" not in cols:
+            db.execute("ALTER TABLE products ADD COLUMN target_price REAL")
+        if "target_alerted" not in cols:
+            db.execute(
+                "ALTER TABLE products ADD COLUMN target_alerted INTEGER NOT NULL DEFAULT 0"
+            )
 
 
 def list_products() -> list[dict]:
@@ -91,18 +99,26 @@ def get_product_by_url(url: str) -> dict | None:
         return dict(row) if row else None
 
 
-def create_product(url: str, name: str = "", retailer: str = "") -> int:
+def create_product(
+    url: str, name: str = "", retailer: str = "", target_price: float | None = None
+) -> int:
     with get_db() as db:
         cur = db.execute(
-            "INSERT INTO products(url,name,retailer) VALUES(?,?,?)",
-            (url, name, retailer),
+            "INSERT INTO products(url,name,retailer,target_price) VALUES(?,?,?,?)",
+            (url, name, retailer, target_price),
         )
         return cur.lastrowid
 
 
 def update_product(pid: int, **fields) -> None:
-    allowed = {"name", "active", "interval_hours", "note"}
-    keys = [k for k in fields if k in allowed and fields[k] is not None]
+    allowed = {"name", "active", "interval_hours", "note", "target_price", "target_alerted"}
+    # target_price=None ist bewusste Loeschung (Wunschpreis entfernen) und
+    # muss durchkommen; alle anderen Felder ignorieren None wie bisher.
+    keys = [
+        k
+        for k in fields
+        if k in allowed and (fields[k] is not None or k == "target_price")
+    ]
     if not keys:
         return
     sets = ", ".join(f"{k}=?" for k in keys)

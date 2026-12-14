@@ -168,7 +168,7 @@ function renderProducts(products) {
       return `<tr data-id="${p.id}"${paused ? ' class="row-paused"' : ""}>
         <td class="pname no-label" title="${esc(p.url)}${p.note ? "\n\n📝 " + esc(p.note) : ""}"><a href="${esc(p.url)}" target="_blank" rel="noopener" data-action="open-link">${esc(name)}</a><span class="src-tag">${esc(p.last_source || "?")}</span>${paused ? '<span class="src-tag paused-tag">pausiert</span>' : ""}${p.note ? `<div class="pnote">📝 ${esc(p.note)}</div>` : ""}</td>
         <td data-label="Shop" class="muted">${esc(p.retailer || "–")}</td>
-        <td data-label="Preis" class="num"><span class="price">${p.last_price != null ? fmtEUR.format(p.last_price) : "–"}</span>${avail !== '<span class="muted">–</span>' ? "<br>" + avail : ""}</td>
+        <td data-label="Preis" class="num"><span class="price">${p.last_price != null ? fmtEUR.format(p.last_price) : "–"}</span>${avail !== '<span class="muted">–</span>' ? "<br>" + avail : ""}${p.target_price ? (p.below_target ? `<br><span class="target-hit">🎯 Ziel ${fmtEUR.format(p.target_price)} erreicht</span>` : `<br><span class="target-set">🎯 Ziel: ${fmtEUR.format(p.target_price)}</span>`) : ""}</td>
         <td data-label="Änderung" class="num">${changeHtml(p.change_abs, p.change_pct)}</td>
         <td data-label="Verlauf">${sparkline(p.sparkline)}</td>
         <td data-label="Intervall"><select class="interval-select" data-action="interval" title="Nächste geplante Prüfung: ${esc(fmtTime(p.next_check_at))}">${intervalSelectHtml(ih)}</select></td>
@@ -348,6 +348,13 @@ async function openSettings() {
     document.getElementById("set-tavily-remove").checked = false;
     document.getElementById("set-firecrawl-remove-row").style.display = s.firecrawl.configured ? "" : "none";
     document.getElementById("set-tavily-remove-row").style.display = s.tavily.configured ? "" : "none";
+    document.getElementById("set-tg-token").value = "";
+    document.getElementById("set-tg-remove").checked = false;
+    document.getElementById("set-tg-remove-row").style.display = (s.telegram && s.telegram.configured) ? "" : "none";
+    document.getElementById("set-tg-chat").value = (s.telegram && s.telegram.chat_id) || "";
+    document.getElementById("set-tg-state").textContent = s.telegram && s.telegram.configured
+      ? `(gesetzt: ${s.telegram.masked}${s.telegram.from_env ? ", aus .env" : ""})`
+      : "(nicht gesetzt)";
     document.getElementById("set-log-success").checked = s.log_success_events !== false;
     document.getElementById("set-firecrawl-state").textContent = s.firecrawl.configured
       ? `(gesetzt: ${s.firecrawl.masked}${s.firecrawl.from_env ? ", aus .env" : ""})`
@@ -380,6 +387,10 @@ document.getElementById("settings-save").addEventListener("click", async () => {
   else if (fc) body.firecrawl_api_key = fc;
   if (document.getElementById("set-tavily-remove").checked) body.tavily_api_key = "";
   else if (tv) body.tavily_api_key = tv;
+  const tg = document.getElementById("set-tg-token").value.trim();
+  if (document.getElementById("set-tg-remove").checked) body.telegram_bot_token = "";
+  else if (tg) body.telegram_bot_token = tg;
+  body.telegram_chat_id = document.getElementById("set-tg-chat").value.trim();
   try {
     const s = await api("/api/settings", { method: "POST", body: JSON.stringify(body) });
     document.getElementById("settings-modal").close();
@@ -393,6 +404,21 @@ document.getElementById("settings-save").addEventListener("click", async () => {
     }
   } catch (err) {
     toast(`Fehler: ${err.message}`, "error");
+  }
+});
+
+document.getElementById("tg-test-btn").addEventListener("click", async () => {
+  const body = {};
+  const tg = document.getElementById("set-tg-token").value.trim();
+  if (tg) body.telegram_bot_token = tg;
+  const chat = document.getElementById("set-tg-chat").value.trim();
+  if (chat) body.telegram_chat_id = chat;
+  try {
+    const r = await api("/api/settings/telegram-test", { method: "POST", body: JSON.stringify(body) });
+    if (r.ok) toast("Testnachricht an Telegram gesendet – schau in deine Chats.", "success");
+    else toast(`Telegram-Test fehlgeschlagen: ${r.error || "unbekannt"}`, "error");
+  } catch (err) {
+    toast(`Telegram-Test fehlgeschlagen: ${err.message}`, "error");
   }
 });
 
@@ -438,6 +464,7 @@ async function openDetail(id) {
   const avg = p.avg_30d != null ? p.avg_30d : (prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null);
   const stats = [
     ["Aktueller Preis", p.last_price != null ? fmtEUR.format(p.last_price) : "–"],
+    ["🎯 Wunschpreis", p.target_price != null ? fmtEUR.format(p.target_price) + (p.below_target ? " – erreicht!" : "") : "–"],
     ["Ø 30 Tage", avg != null ? fmtEUR.format(avg) : "–"],
     ["Min 30 Tage", p.min_30d != null ? fmtEUR.format(p.min_30d) : "–"],
     ["Max 30 Tage", p.max_30d != null ? fmtEUR.format(p.max_30d) : "–"],
@@ -449,6 +476,7 @@ async function openDetail(id) {
     .join("");
   document.getElementById("detail-interval").innerHTML = intervalSelectHtml(p.interval_hours || 24);
   document.getElementById("detail-note").value = p.note || "";
+  document.getElementById("detail-target").value = p.target_price != null ? p.target_price : "";
 
   const ctx = document.getElementById("detail-chart");
   if (detailChart) detailChart.destroy();
@@ -482,6 +510,26 @@ async function openDetail(id) {
   const modal = document.getElementById("detail-modal");
   if (!modal.open) modal.showModal();
 }
+
+document.getElementById("target-save").addEventListener("click", async () => {
+  if (!currentDetailId) return;
+  const raw = document.getElementById("detail-target").value.trim();
+  const val = raw === "" ? 0 : Number(raw.replace(",", "."));
+  if (Number.isNaN(val) || val < 0) {
+    toast("Bitte einen gültigen Wunschpreis eingeben (oder leer = Alarm aus).", "error");
+    return;
+  }
+  try {
+    await api(`/api/products/${currentDetailId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ target_price: val }),
+    });
+    toast(val > 0 ? `Wunschpreis ${fmtEUR.format(val)} gespeichert – Alarm bei Unterschreitung per Telegram.` : "Wunschpreis entfernt (kein Alarm).", "success");
+    refreshAll();
+  } catch (err) {
+    toast(`Fehler: ${err.message}`, "error");
+  }
+});
 
 document.getElementById("note-save").addEventListener("click", async () => {
   if (!currentDetailId) return;

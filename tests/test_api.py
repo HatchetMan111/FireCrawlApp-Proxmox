@@ -24,7 +24,8 @@ def client(tmp_path, monkeypatch):
         # Demo-Seed + Altlasten weg, jeder Test startet leer.
         for p in db.list_products():
             db.delete_product(p["id"])
-        for key in ("firecrawl_api_key", "tavily_api_key", "demo_mode", "log_success_events"):
+        for key in ("firecrawl_api_key", "tavily_api_key", "demo_mode", "log_success_events",
+                    "telegram_bot_token", "telegram_chat_id"):
             db.set_setting(key, None)
         yield c
 
@@ -133,6 +134,94 @@ def test_tavily_extract_price():
     assert extract_price("Statt 999,00 € jetzt 701,00 €") == 701.0
     assert extract_price("89,- €") == 89.0
     assert extract_price("ohne Preisangabe") is None
+
+
+def test_target_price_set_clear_and_validation(client):
+    r = client.post("/api/products", json={"url": "https://shop.example/ziel", "target_price": 50})
+    assert r.status_code == 201
+    pid = r.json()["id"]
+    assert r.json()["target_price"] == 50.0
+    wait_priced(client, pid)
+    p = client.patch(f"/api/products/{pid}", json={"target_price": 42.50}).json()
+    assert p["target_price"] == 42.50
+    # Ohne Feld bleibt der Wunschpreis unangetastet.
+    p = client.patch(f"/api/products/{pid}", json={"note": "n"}).json()
+    assert p["target_price"] == 42.50
+    # 0 = Ziel loeschen; negativ = 400.
+    p = client.patch(f"/api/products/{pid}", json={"target_price": 0}).json()
+    assert p["target_price"] is None
+    assert client.patch(f"/api/products/{pid}", json={"target_price": -5}).status_code == 400
+
+
+def test_target_transition_logic():
+    from app.services import target_transition
+
+    base = {"target_price": 100.0, "target_alerted": 0}
+    assert target_transition(base, 90.0) == "hit"          # unterschritten, noch nicht alarmiert
+    assert target_transition(base, 100.0) == "hit"         # genau am Ziel zaehlt
+    assert target_transition({**base, "target_alerted": 1}, 90.0) == ""   # schon alarmiert
+    assert target_transition({**base, "target_alerted": 1}, 110.0) == "rearm"
+    assert target_transition(base, 110.0) == ""
+    assert target_transition({"target_price": None, "target_alerted": 0}, 1.0) == ""
+
+
+def test_telegram_settings_masked(client):
+    s = client.post("/api/settings", json={
+        "telegram_bot_token": "123456:secret-token-9999",
+        "telegram_chat_id": "424242",
+    }).json()
+    assert s["telegram"]["configured"] is True
+    assert s["telegram"]["masked"].endswith("9999")
+    assert s["telegram"]["chat_id"] == "424242"
+    assert "secret-token" not in str(s)
+    s = client.post("/api/settings", json={"telegram_bot_token": ""}).json()
+    assert s["telegram"]["configured"] is False
+
+
+def test_telegram_test_endpoint_uses_sender(client, monkeypatch):
+    from app import main as main_module
+
+    seen = {}
+
+    async def fake_send(text, token=None, chat_id=None):
+        seen.update(text=text, token=token, chat_id=chat_id)
+        return True, ""
+
+    monkeypatch.setattr(main_module.notify, "send_telegram", fake_send)
+    client.post("/api/settings", json={"telegram_bot_token": "tok-1", "telegram_chat_id": "77"})
+    r = client.post("/api/settings/telegram-test", json={}).json()
+    assert r["ok"] is True
+    assert seen["token"] == "tok-1" and seen["chat_id"] == "77"
+    assert "Testnachricht" in seen["text"]
+
+
+def test_target_hit_sends_telegram_once(client, monkeypatch):
+    from app import services
+
+    sent = []
+
+    async def fake_send(text, token=None, chat_id=None):
+        sent.append(text)
+        return True, ""
+
+    monkeypatch.setattr(services.notify, "send_telegram", fake_send)
+    r = client.post("/api/products", json={"url": "https://shop.example/alarm"})
+    pid = r.json()["id"]
+    wait_priced(client, pid)
+    # Wunschpreis weit ueber dem (simulierten) Preis -> naechster Check loest aus.
+    client.patch(f"/api/products/{pid}", json={"target_price": 999999})
+    client.post(f"/api/products/{pid}/check")
+    deadline = time.time() + 10
+    product = None
+    while time.time() < deadline:
+        product = next((x for x in client.get("/api/products").json() if x["id"] == pid), None)
+        if product and product.get("target_alerted") == 1:
+            break
+        time.sleep(0.1)
+    assert product and product["target_alerted"] == 1
+    assert len(sent) == 1 and "Wunschpreis erreicht" in sent[0]
+    hit_events = [e for e in client.get("/api/events").json() if e["type"] == "target_hit"]
+    assert hit_events
 
 
 def test_int_env_robust(monkeypatch):

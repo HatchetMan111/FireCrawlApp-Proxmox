@@ -1,5 +1,5 @@
 from . import db
-from .config import DEMO_MODE, FIRECRAWL_API_KEY, TAVILY_API_KEY
+from .config import DEMO_MODE, FIRECRAWL_API_KEY, TAVILY_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 
 DEMO_PRODUCTS_MARKER = "demo"
 
@@ -15,6 +15,18 @@ def firecrawl_key() -> str:
 
 def tavily_key() -> str:
     return _db_setting("tavily_api_key") or TAVILY_API_KEY
+
+
+def telegram_token() -> str:
+    return _db_setting("telegram_bot_token") or TELEGRAM_BOT_TOKEN
+
+
+def telegram_chat_id() -> str:
+    return _db_setting("telegram_chat_id") or TELEGRAM_CHAT_ID
+
+
+def telegram_configured() -> bool:
+    return bool(telegram_token() and telegram_chat_id())
 
 
 def demo_mode() -> str:
@@ -51,4 +63,10 @@ def status() -> dict:
         "demo_mode": demo_mode(),
         "demo_active": demo_active(),
         "log_success_events": log_success_events(),
+        "telegram": {
+            "configured": telegram_configured(),
+            "masked": mask(telegram_token()),
+            "from_env": bool(not _db_setting("telegram_bot_token") and TELEGRAM_BOT_TOKEN),
+            "chat_id": telegram_chat_id(),
+        },
     }

@@ -88,6 +88,23 @@ schon als Demo-Produkt, wird sie beim Hinzufügen automatisch übernommen und ec
 
 Hinweis: In der DB gespeicherte Keys haben Vorrang vor der `.env`. Feld leer lassen = Key behalten; zum **Entfernen** eines Keys die Checkbox „Gespeicherten Key entfernen“ im Einstellungs-Dialog ankreuzen (dann greift wieder der `.env`-Fallback). Dort lässt sich auch das ✅-Erfolgsprotokoll (unveränderte Preise) ein-/ausschalten. Produkte lassen sich per **⏸-Button** in der Tabelle pausieren (keine automatische Prüfung, Zeile wird grau).
 
+## 🔔 Wunschpreis-Alarm per Telegram
+
+Gespeicherte Produkte werden vom Scheduler automatisch immer wieder geprüft
+(alle `CHECK_INTERVAL_MINUTES`, fällig nach dem produktspezifischen
+Prüfintervall in Stunden). Pro Produkt lässt sich in der Detailansicht ein
+**Wunschpreis** setzen: Unterschreitet der Preis das Ziel, kommt **eine**
+Telegram-Nachricht (kein Spam bei jedem Lauf — der Alarm scharft sich erst
+wieder scharf, sobald der Preis wieder über dem Ziel liegt).
+
+1. Bei [@BotFather](https://t.me/BotFather) mit `/newbot` einen Bot erstellen → Bot-Token kopieren.
+2. Dem Bot eine kurze Nachricht schicken (sonst darf er nicht schreiben).
+3. Chat-ID herausfinden, z. B. über [@userinfobot](https://t.me/userinfobot) oder
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` im Browser.
+4. In **⚙️ Einstellungen** Token + Chat-ID eintragen, speichern und mit
+   **📨 Telegram-Testnachricht** prüfen. (Alternativ `TELEGRAM_BOT_TOKEN` /
+   `TELEGRAM_CHAT_ID` in der `.env`.)
+
 ## 🔄 Update & Deinstallation
 
 Auf dem **Proxmox-Host als root** den Einzeiler mit der bestehenden CT-ID erneut

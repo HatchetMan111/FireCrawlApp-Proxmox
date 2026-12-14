@@ -21,6 +21,8 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 CHECK_INTERVAL_MINUTES = max(5, _int_env("CHECK_INTERVAL_MINUTES", 15))
 TIMEZONE = os.getenv("TZ", "Europe/Berlin")
 DEMO_MODE = os.getenv("DEMO_MODE", "auto").strip().lower()

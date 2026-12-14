@@ -4,7 +4,7 @@ import random
 import threading
 from urllib.parse import urlparse
 
-from . import db
+from . import db, notify
 from .config import FIRECRAWL_API_URL, TAVILY_API_URL
 from .scrapers import firecrawl, tavily
 from .scrapers.base import ScrapeResult
@@ -92,6 +92,24 @@ def simulate(product: dict) -> ScrapeResult:
     )
 
 
+def target_transition(product: dict, price: float) -> str:
+    """Wunschpreis-Zustandsmaschine: "hit" | "rearm" | "".
+
+    "hit" nur beim (ersten) Unterschreiten des Ziels, damit nicht bei
+    jedem Intervall erneut alarmiert wird; "rearm", sobald der Preis
+    wieder ueber dem Ziel liegt – dann darf der naechste Fallruf erneut
+    alarmieren. Reine Funktion, damit sie ohne Netz/DB testbar ist.
+    """
+    target = product.get("target_price")
+    if not target:
+        return ""
+    if price <= target and not product.get("target_alerted"):
+        return "hit"
+    if price > target and product.get("target_alerted"):
+        return "rearm"
+    return ""
+
+
 async def check_product(product: dict) -> dict:
     pid = product["id"]
     with _inflight_lock:
@@ -147,12 +165,39 @@ async def _check_product_inner(product: dict) -> dict:
                 "success",
                 f"\u2705 {name}: erster Preis {res.price:.2f} {currency} ({res.source})",
             )
+        # Wunschpreis-Alarm (Telegram) – frisch aus der DB lesen, das
+        # uebergebene Produkt kann vom Scheduler-Listenstand veraltet sein.
+        target_hit = False
+        fresh = db.get_product(product["id"]) or product
+        transition = target_transition(fresh, res.price)
+        if transition == "hit":
+            db.update_product(product["id"], target_alerted=1)
+            target_hit = True
+            msg = (
+                f"\U0001F3AF Wunschpreis erreicht!\n"
+                f"{fresh['name'] or fresh['url']}\n"
+                f"{res.price:.2f} {currency} (Ziel: {fresh['target_price']:.2f})\n"
+                f"{fresh['url']}"
+            )
+            if res.source == "demo":
+                msg += "\n(Hinweis: Demo-Preis, kein echter Shop-Preis)"
+            sent, err = await notify.send_telegram(msg)
+            db.add_event(
+                product["id"],
+                "target_hit",
+                f"\U0001F3AF {name}: {res.price:.2f} {currency} <= Wunschpreis "
+                f"{fresh['target_price']:.2f}"
+                + ("" if sent else f" (Telegram fehlgeschlagen: {err})"),
+            )
+        elif transition == "rearm":
+            db.update_product(product["id"], target_alerted=0)
         return {
             "ok": True,
             "price": res.price,
             "currency": currency,
             "source": res.source,
             "previous": prev["price"] if prev else None,
+            "target_hit": target_hit,
         }
     tip = (
         " \u2013 Tipp: zweiten Provider (Firecrawl/Tavily) als Fallback hinterlegen"

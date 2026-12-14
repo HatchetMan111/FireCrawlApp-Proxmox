@@ -156,6 +156,10 @@ tbody tr:hover { background: rgba(68,147,248,.06); }
 .avail-low { background: var(--amber); }
 .src-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--border); padding: 1px 6px; border-radius: 10px; margin-left: 6px; }
 .paused-tag { color: var(--amber); border-color: var(--amber); }
+.target-row { display: flex; gap: 8px; align-items: stretch; }
+.target-row input { flex: 1; min-width: 140px; }
+.target-hit { color: var(--green); font-size: 12px; font-weight: 600; }
+.target-set { color: var(--muted); font-size: 12px; }
 tbody tr.row-paused { opacity: .55; }
 tbody tr.row-paused:hover { opacity: .8; }
 .btn.checking { border-color: var(--accent); color: var(--accent); }
