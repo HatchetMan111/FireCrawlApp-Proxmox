@@ -5,10 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/firecrawlapp
+WorkingDirectory=__APP_DIR__
 Environment=PORT=__PORT__
 Environment=TZ=Europe/Berlin
-ExecStart=/opt/firecrawlapp/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT}
+ExecStart=__APP_DIR__/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT}
 Restart=always
 RestartSec=5
 

@@ -162,7 +162,15 @@ if [[ "$MODE" == "install" ]]; then
   msg_ok "Template-Liste aktuell"
 
   # Host-Architektur beachten (arm64-Host + amd64-Template startet nie).
-  TPL_ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
+  # uname -m liefert x86_64/aarch64 -> auf die Debian-Namen mappen (Fallback).
+  TPL_ARCH=$(dpkg --print-architecture 2>/dev/null || true)
+  if [[ -z "$TPL_ARCH" ]]; then
+    case "$(uname -m)" in
+      x86_64) TPL_ARCH="amd64" ;;
+      aarch64|arm64) TPL_ARCH="arm64" ;;
+      *) TPL_ARCH="$(uname -m)" ;;
+    esac
+  fi
   TEMPLATE=$(pveam available --section system 2>/dev/null | awk -v a="_${TPL_ARCH}" '/debian-12-standard/ && index($0, a) {print $2; exit}')
   [[ -n "$TEMPLATE" ]] || die "Kein Debian-12-Template gefunden. Ist das CFS-Template-Repo eingebunden?"
   if ! pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -q "$TEMPLATE"; then
@@ -238,6 +246,13 @@ msg_info "Installiere ${APP} im Container (Python, venv, systemd) – einige Min
 printf '%s\n' "$INSTALLER_CONTENT" | pct exec "$CTID" -- bash -c 'cat > /tmp/'"${SLUG}"'-install.sh'
 pct exec "$CTID" -- bash -c "APP_SOURCE_URL='${APP_SOURCE_URL:-}' PORT='${PORT}' REPO_RAW='${REPO_RAW}' bash /tmp/${SLUG}-install.sh" 2>&1 | tee -a "${LOG_FILE}"
 msg_ok "Installation im Container abgeschlossen"
+
+# Sicherstellen, dass der neue Code wirklich im CT gelandet ist (sonst
+# meldet der alte, weiterlaufende Prozess z. B. weiterhin Firecrawl-v1-Fehler).
+if ! pct exec "$CTID" -- grep -q "api.firecrawl.dev/v2" "/opt/${SLUG}/app/scrapers/firecrawl.py" 2>/dev/null; then
+  die "Update nicht wirksam: In CT ${CTID} fehlt der v2-Code (/opt/${SLUG}/app/scrapers/firecrawl.py). Falsche CT-ID erwischt (Marker '${CT_MARK}' fehlt ggf. in der Beschreibung)?"
+fi
+msg_ok "Neuer Code (Firecrawl v2) im Container vorhanden"
 
 msg_info "Verifikation (Service + WebUI)"
 SERVICE_OK=$(pct exec "$CTID" -- systemctl is-active "${SLUG}" 2>/dev/null || true)

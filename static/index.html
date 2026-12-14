@@ -41,7 +41,7 @@
 
   <section class="add-bar">
     <form id="add-form">
-      <input type="url" id="add-url" placeholder="Produkt-URL einfügen (z.B. https://www.bauhaus.info/...)" required>
+      <input type="text" id="add-url" inputmode="url" autocomplete="off" placeholder="Produkt-URL einfügen (z.B. https://www.bauhaus.info/...)" required>
       <input type="text" id="add-name" placeholder="Name (optional)">
       <button type="submit" class="btn primary">+ Hinzufügen &amp; prüfen</button>
     </form>
@@ -90,16 +90,24 @@
         <h3>⚙️ Einstellungen</h3>
         <span class="muted">Keys werden nur lokal im Container (SQLite) gespeichert.</span>
       </div>
-      <button class="btn icon" id="settings-close">✕</button>
+      <button class="btn icon" id="settings-close" aria-label="Schließen">✕</button>
     </div>
 
     <div class="settings-grid">
       <label for="set-firecrawl">Firecrawl API-Key <span id="set-firecrawl-state" class="key-state"></span></label>
-      <input type="password" id="set-firecrawl" placeholder="fc-…" autocomplete="off">
+      <input type="password" id="set-firecrawl" placeholder="fc-…" autocomplete="new-password">
+      <span id="set-firecrawl-remove-row"><label class="check-row"><input type="checkbox" id="set-firecrawl-remove"> Gespeicherten Key entfernen (Env-Fallback greift wieder)</label></span>
+      <span></span>
 
       <label for="set-tavily">Tavily API-Key <span id="set-tavily-state" class="key-state"></span></label>
-      <input type="password" id="set-tavily" placeholder="tvly-…" autocomplete="off">
-      <span class="muted" style="grid-column:1/-1">Leer lassen = Key entfernen bzw. Env-Fallback nutzen. Mindestens ein Key beendet den Demo-Modus (bei Demo-Modus „auto“).</span>
+      <input type="password" id="set-tavily" placeholder="tvly-…" autocomplete="new-password">
+      <span id="set-tavily-remove-row"><label class="check-row"><input type="checkbox" id="set-tavily-remove"> Gespeicherten Key entfernen (Env-Fallback greift wieder)</label></span>
+      <span></span>
+      <span class="muted" style="grid-column:1/-1">Feld leer lassen = gespeicherten Key behalten. Mindestens ein Key beendet den Demo-Modus (bei Demo-Modus „auto“).</span>
+
+      <label for="set-log-success">Ereignis-Log</label>
+      <label class="check-row"><input type="checkbox" id="set-log-success" checked> Erfolgreiche Prüfungen (Preis unverändert) als ✅-Eintrag protokollieren</label>
+      <span></span><span></span>
 
       <label for="set-demo-mode">Demo-Modus</label>
       <select id="set-demo-mode">
@@ -125,7 +133,7 @@
         <h3 id="detail-title"></h3>
         <a id="detail-url" href="#" target="_blank" rel="noopener"></a>
       </div>
-      <button class="btn icon" id="detail-close">✕</button>
+      <button class="btn icon" id="detail-close" aria-label="Schließen">✕</button>
     </div>
     <div class="detail-stats" id="detail-stats"></div>
     <div class="chart-wrap"><canvas id="detail-chart"></canvas></div>
@@ -136,13 +144,13 @@
     </div>
     <div class="modal-actions">
       <label class="detail-interval-label">Prüfintervall:
-        <select id="detail-interval" onchange="saveDetailInterval(this.value)"></select>
+        <select id="detail-interval"></select>
       </label>
       <button class="btn primary" id="detail-check">⟳ Jetzt prüfen</button>
     </div>
   </dialog>
 
-  <div id="toast-container"></div>
+  <div id="toast-container" role="status" aria-live="polite"></div>
 
   <script src="/vendor/chart.umd.min.js"></script>
   <script src="/app.js"></script>

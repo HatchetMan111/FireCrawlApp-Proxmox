@@ -86,7 +86,7 @@ Preise erzeugt; beenden entweder per Key-Eintrag oder über den Banner (**Demo b
 Demo-Produkte lassen sich im Einstellungs-Dialog per Klick entfernen. Existiert eine URL
 schon als Demo-Produkt, wird sie beim Hinzufügen automatisch übernommen und echt geprüft.
 
-Hinweis: In der DB gespeicherte Keys haben Vorrang vor der `.env`; Feld leer speichern = löschen.
+Hinweis: In der DB gespeicherte Keys haben Vorrang vor der `.env`. Feld leer lassen = Key behalten; zum **Entfernen** eines Keys die Checkbox „Gespeicherten Key entfernen“ im Einstellungs-Dialog ankreuzen (dann greift wieder der `.env`-Fallback). Dort lässt sich auch das ✅-Erfolgsprotokoll (unveränderte Preise) ein-/ausschalten. Produkte lassen sich per **⏸-Button** in der Tabelle pausieren (keine automatische Prüfung, Zeile wird grau).
 
 ## 🔄 Update & Deinstallation
 
@@ -159,6 +159,13 @@ Zusätzlich lokal verifiziert (CI-fähig, ohne Proxmox): `bash -n`, `shellcheck`
 kompletter Host-Flow gegen gemockte `pct/pveam/pvesh`-Binaries in allen drei Zweigen
 (Neuinstallation / Update / ID-Ausweich), Container-Installer halb-reAL mit echtem
 venv+pip inklusive Idempotenz-Nachweis (`.env` bleibt bei Re-Run erhalten).
+
+Automatisierte Tests der API/Logik (Demo-Modus, keine echten API-Calls,
+Wegwerf-DB): 
+
+```bash
+.venv/bin/python -m pytest tests/ -q   # 11 Tests: Add/Payload, 409-Duplikat, Clamps, Key-Maske/Entfernen, Preis-Parser
+```
 
 ### Notizen & Feedback
 

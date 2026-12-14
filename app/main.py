@@ -52,12 +52,22 @@ class SettingsUpdate(BaseModel):
     firecrawl_api_key: str | None = None
     tavily_api_key: str | None = None
     demo_mode: str | None = None
+    log_success_events: bool | None = None
 
 
 def _spawn(coro) -> None:
     task = asyncio.get_running_loop().create_task(coro)
     _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+
+    def _done(t: asyncio.Task) -> None:
+        _background_tasks.discard(t)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:
+            print(f"[background] Task fehlgeschlagen: {type(exc).__name__}: {exc}", flush=True)
+
+    task.add_done_callback(_done)
 
 
 @app.get("/api/status")
@@ -88,6 +98,8 @@ async def update_settings(body: SettingsUpdate):
         if body.demo_mode not in ("auto", "on", "off"):
             raise HTTPException(status_code=400, detail="demo_mode muss auto|on|off sein")
         db.set_setting("demo_mode", body.demo_mode or None)
+    if body.log_success_events is not None:
+        db.set_setting("log_success_events", "1" if body.log_success_events else "0")
     return settings_status()
 
 
@@ -133,6 +145,7 @@ def _product_payload(p: dict) -> dict:
         "change_pct": change_pct,
         "min_30d": min(prices) if prices else None,
         "max_30d": max(prices) if prices else None,
+        "avg_30d": round(sum(prices) / len(prices), 2) if prices else None,
         "next_check_at": next_check,
         "sparkline": [{"t": h["checked_at"], "p": h["price"]} for h in hist[-40:]],
     }
@@ -158,12 +171,15 @@ async def add_product(body: ProductCreate):
                     "product_id": existing["id"],
                 },
             )
-        db.reset_product(existing["id"], body.name.strip())
+        db.reset_product(existing["id"], body.name.strip()[:200])
         db.delete_history(existing["id"])
+        interval = _clamp_interval(body.interval_hours)
+        if interval is not None:
+            db.update_product(existing["id"], interval_hours=interval)
         product = db.get_product(existing["id"])
         _spawn(check_product(product))
         return {"replaced_existing": True, **_product_payload(product)}
-    pid = db.create_product(url, body.name.strip(), retailer_from_url(url))
+    pid = db.create_product(url, body.name.strip()[:200], retailer_from_url(url))
     interval = _clamp_interval(body.interval_hours)
     if interval is not None:
         db.update_product(pid, interval_hours=interval)
@@ -177,9 +193,10 @@ def patch_product(pid: int, body: ProductUpdate):
     if not db.get_product(pid):
         raise HTTPException(status_code=404, detail="Produkt nicht gefunden")
     note = body.note[:2000] if body.note is not None else None
+    name = body.name.strip()[:200] if body.name is not None else None
     db.update_product(
         pid,
-        name=body.name,
+        name=name,
         active=body.active,
         interval_hours=_clamp_interval(body.interval_hours),
         note=note,

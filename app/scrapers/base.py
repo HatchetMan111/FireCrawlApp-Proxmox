@@ -45,7 +45,8 @@ def parse_price_value(value) -> float | None:
         return None
     if isinstance(value, (int, float)):
         return float(value) if 0 < float(value) < 10_000_000 else None
-    s = str(value).strip().replace("\u00a0", " ").replace("€", "").replace("EUR", "").strip()
+    s = str(value).strip().replace("\u00a0", " ").replace("€", "")
+    s = re.sub(r"(?i)\beur\b", "", s).strip()
     if not s:
         return None
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", s):

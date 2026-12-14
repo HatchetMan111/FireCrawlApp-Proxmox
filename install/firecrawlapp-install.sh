@@ -106,7 +106,7 @@ msg_ok "Python venv & Dependencies"
 msg_info "Creating systemd Service (${SERVICE}.service)"
 mkdir -p "$UNIT_DIR"
 if [[ -f "${APP_DIR}/install/${SLUG}.service" ]]; then
-  sed "s/__PORT__/${PORT}/g" "${APP_DIR}/install/${SLUG}.service" > "${UNIT_DIR}/${SERVICE}.service"
+  sed -e "s#__PORT__#${PORT}#g" -e "s#__APP_DIR__#${APP_DIR}#g" "${APP_DIR}/install/${SLUG}.service" > "${UNIT_DIR}/${SERVICE}.service"
 else
   cat <<EOF > "${UNIT_DIR}/${SERVICE}.service"
 [Unit]
@@ -128,7 +128,9 @@ WantedBy=multi-user.target
 EOF
 fi
 systemctl daemon-reload
-systemctl enable -q --now "${SERVICE}"
+systemctl enable -q "${SERVICE}"
+# restart statt enable --now: bei Updates läuft sonst der alte Code weiter
+systemctl restart "${SERVICE}"
 msg_ok "Created Service (Restart=always, After=network-online.target)"
 
 mkdir -p "$BIN_DIR"

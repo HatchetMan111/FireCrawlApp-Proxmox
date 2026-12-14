@@ -1,15 +1,37 @@
 import asyncio
 import hashlib
 import random
+import threading
 from urllib.parse import urlparse
 
 from . import db
 from .config import FIRECRAWL_API_URL, TAVILY_API_URL
 from .scrapers import firecrawl, tavily
 from .scrapers.base import ScrapeResult
-from .settings_store import demo_active, firecrawl_key, tavily_key
+from .settings_store import demo_active, firecrawl_key, log_success_events, tavily_key
 
-SEM = asyncio.Semaphore(5)
+# Der Scheduler läuft per asyncio.run() in einem eigenen Thread/Loop, manuelle
+# Checks in der Uvicorn-Loop. Ein asyncio.Semaphore bindet sich an die erste
+# Loop, in der er blockiert -> "attached to a different loop". Daher je Loop
+# ein eigenes Semaphore (Schlüssel = Loop-Objekt lebt, solange Loop läuft).
+_semaphores: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+_sem_lock = threading.Lock()
+
+
+def _semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    with _sem_lock:
+        sem = _semaphores.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(5)
+            _semaphores[loop] = sem
+        return sem
+
+
+# Schutz gegen Doppel-Checks desselben Produkts (Scheduler + Button-Klick
+# gleichzeitig). Thread-Lock, weil beide Loops darauf zugreifen.
+_inflight: set[int] = set()
+_inflight_lock = threading.Lock()
 
 
 def retailer_from_url(url: str) -> str:
@@ -71,10 +93,27 @@ def simulate(product: dict) -> ScrapeResult:
 
 
 async def check_product(product: dict) -> dict:
-    async with SEM:
+    pid = product["id"]
+    with _inflight_lock:
+        if pid in _inflight:
+            return {"ok": False, "skipped": True, "error": "Prüfung läuft bereits"}
+        _inflight.add(pid)
+    try:
+        return await _check_product_inner(product)
+    finally:
+        with _inflight_lock:
+            _inflight.discard(pid)
+
+
+async def _check_product_inner(product: dict) -> dict:
+    async with _semaphore():
         res = await scrape_url(product["url"])
     if not res.ok and demo_active():
         res = simulate(product)
+    if db.get_product(product["id"]) is None:
+        # Produkt während des (bis zu 2 Min langen) Scrapes gelöscht -> keine
+        # History-/Event-Zeilen auf eine tote Produkt-ID schreiben (FK-Fehler).
+        return {"ok": False, "skipped": True, "error": "Produkt wurde gelöscht"}
     prev = db.previous_price(product["id"])
     if res.ok:
         currency = res.currency or "EUR"
@@ -96,7 +135,7 @@ async def check_product(product: dict) -> dict:
                     f"{arrow} {name}: {prev['price']:.2f} \u2192 {res.price:.2f} "
                     f"({diff:+.2f} / {pct:+.1f}%)",
                 )
-            elif db.get_setting("log_success_events", "1") != "0":
+            elif log_success_events():
                 db.add_event(
                     product["id"],
                     "success",

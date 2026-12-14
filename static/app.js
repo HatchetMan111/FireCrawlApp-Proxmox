@@ -2,6 +2,15 @@ const fmtEUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EU
 
 let detailChart = null;
 let currentDetailId = null;
+let productsCache = [];
+
+// Alles, was aus Shop-Seiten (Produktname, Verfügbarkeit) oder Nutzer-Eingaben
+// stammt, landet per innerHTML in der Seite -> konsequent escapen.
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
+}
 
 function toast(msg, type = "info") {
   const el = document.createElement("div");
@@ -20,7 +29,7 @@ async function api(path, opts = {}) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch (e) { /* ignore */ }
     if (typeof detail === "object" && detail !== null) {
-      const e = new Error(detail.message || JSON.stringify(detail));
+      const e = new Error(detail.message || formatDetail(detail));
       e.payload = detail;
       throw e;
     }
@@ -29,9 +38,20 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
+function formatDetail(detail) {
+  if (Array.isArray(detail)) {
+    return detail.map((d) => (d && d.msg) || JSON.stringify(d)).join("; ");
+  }
+  return JSON.stringify(detail);
+}
+
 function fmtTime(iso) {
   if (!iso) return "–";
-  const d = new Date(iso.replace(" ", "T") + (iso.includes("Z") ? "" : "Z"));
+  // DB-Zeiten sind naives UTC (kein Z/Offset) -> als UTC lesen. Zeiten mit
+  // eigenem Offset (Scheduler next_run: +01:00) oder Z nicht nochmal anfassen,
+  // sonst wird daraus ein ungültiges Datum.
+  const hasTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(iso);
+  const d = new Date(iso.replace(" ", "T") + (hasTz ? "" : "Z"));
   if (isNaN(d)) return iso;
   return d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
@@ -46,7 +66,7 @@ function changeHtml(abs, pct) {
 function availHtml(avail) {
   if (!avail) return '<span class="muted">–</span>';
   const cls = avail.includes("out") || avail.includes("nicht") ? "avail-out" : avail.includes("low") ? "avail-low" : "avail-in";
-  return `<span class="avail-dot ${cls}"></span>${avail}`;
+  return `<span class="avail-dot ${cls}"></span>${esc(avail)}`;
 }
 
 function sparkline(points) {
@@ -107,8 +127,7 @@ function intervalSelectHtml(current) {
     .join("");
 }
 
-async function setIntervalHours(ev, id, sel) {
-  if (ev) ev.stopPropagation();
+async function setIntervalHours(id, sel) {
   try {
     await api(`/api/products/${id}`, {
       method: "PATCH",
@@ -137,24 +156,27 @@ async function saveDetailInterval(val) {
 function renderProducts(products) {
   const tbody = document.getElementById("products-body");
   if (!products.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty">Noch keine Produkte. Oben eine URL hinzufügen.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty">Noch keine Produkte. Oben eine URL hinzufügen.</td></tr>';
     return;
   }
   tbody.innerHTML = products
     .map((p) => {
       const name = p.name || p.url;
       const ih = p.interval_hours || 24;
-      return `<tr data-id="${p.id}">
-        <td class="pname no-label" title="${p.url}${p.note ? "\n\n📝 " + p.note.replace(/"/g, "&quot;") : ""}"><a href="${p.url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${name}</a><span class="src-tag">${p.last_source || "?"}</span>${p.note ? `<div class="pnote">📝 ${p.note}</div>` : ""}</td>
-        <td data-label="Shop" class="muted">${p.retailer || "–"}</td>
-        <td data-label="Preis" class="num"><span class="price">${p.last_price != null ? fmtEUR.format(p.last_price) : "–"}</span>${availHtml(p.last_availability) !== "<span class=\"muted\">–</span>" ? "<br>" + availHtml(p.last_availability) : ""}</td>
+      const paused = !p.active;
+      const avail = availHtml(p.last_availability);
+      return `<tr data-id="${p.id}"${paused ? ' class="row-paused"' : ""}>
+        <td class="pname no-label" title="${esc(p.url)}${p.note ? "\n\n📝 " + esc(p.note) : ""}"><a href="${esc(p.url)}" target="_blank" rel="noopener" data-action="open-link">${esc(name)}</a><span class="src-tag">${esc(p.last_source || "?")}</span>${paused ? '<span class="src-tag paused-tag">pausiert</span>' : ""}${p.note ? `<div class="pnote">📝 ${esc(p.note)}</div>` : ""}</td>
+        <td data-label="Shop" class="muted">${esc(p.retailer || "–")}</td>
+        <td data-label="Preis" class="num"><span class="price">${p.last_price != null ? fmtEUR.format(p.last_price) : "–"}</span>${avail !== '<span class="muted">–</span>' ? "<br>" + avail : ""}</td>
         <td data-label="Änderung" class="num">${changeHtml(p.change_abs, p.change_pct)}</td>
         <td data-label="Verlauf">${sparkline(p.sparkline)}</td>
-        <td data-label="Intervall" onclick="event.stopPropagation()"><select class="interval-select" onchange="setIntervalHours(event, ${p.id}, this)" title="Nächste geplante Prüfung: ${fmtTime(p.next_check_at)}">${intervalSelectHtml(ih)}</select></td>
+        <td data-label="Intervall"><select class="interval-select" data-action="interval" title="Nächste geplante Prüfung: ${esc(fmtTime(p.next_check_at))}">${intervalSelectHtml(ih)}</select></td>
         <td data-label="Geprüft" class="muted">${fmtTime(p.last_checked)}</td>
         <td data-label="Aktionen" class="row-actions">
-          <button class="btn" onclick="checkProduct(event, ${p.id})" title="Jetzt prüfen">⟳</button>
-          <button class="btn danger" onclick="deleteProduct(event, ${p.id}, '${name.replace(/'/g, "\\'")}')" title="Löschen">🗑</button>
+          <button class="btn" data-action="toggle-active" data-id="${p.id}" aria-label="${paused ? "Aktivieren" : "Pausieren"}" title="${paused ? "Wieder aktivieren (automatisch prüfen)" : "Pausieren (keine automatische Prüfung)"}">${paused ? "▶" : "⏸"}</button>
+          <button class="btn" data-action="check" data-id="${p.id}" aria-label="Jetzt prüfen" title="Jetzt prüfen">⟳</button>
+          <button class="btn danger" data-action="delete" data-id="${p.id}" aria-label="Löschen" title="Löschen">🗑</button>
         </td>
       </tr>`;
     })
@@ -163,6 +185,7 @@ function renderProducts(products) {
 
 async function loadProducts() {
   const products = await api("/api/products");
+  productsCache = products;
   renderProducts(products);
 }
 
@@ -174,7 +197,7 @@ function renderEvents(events) {
   }
   const cls = { price_drop: "ev-drop", price_rise: "ev-rise", error: "ev-error", info: "ev-info", success: "ev-success" };
   ul.innerHTML = events
-    .map((e) => `<li class="${cls[e.type] || ""}">${e.message}<span class="when">${fmtTime(e.created_at)}</span></li>`)
+    .map((e) => `<li class="${cls[e.type] || ""}">${esc(e.message)}<span class="when">${fmtTime(e.created_at)}</span></li>`)
     .join("");
 }
 
@@ -191,20 +214,61 @@ async function refreshAll() {
   }
 }
 
-async function checkProduct(ev, id) {
-  if (ev) ev.stopPropagation();
+// Startet eine Prüfung und wartet, bis das Produkt einen neuen
+// last_checked-Zeitstempel hat (Firecrawl-Extraktion kann bis ~2 Min dauern).
+// Rendert NICHT zwischendurch, damit der drehende Button sichtbar bleibt.
+async function checkProduct(id, btn) {
+  const before = (productsCache.find((p) => p.id === id) || {}).last_checked || null;
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add("checking");
+    btn.innerHTML = '<span class="spin">⟳</span>';
+  }
   try {
     await api(`/api/products/${id}/check`, { method: "POST" });
-    toast("Prüfung gestartet …");
-    setTimeout(refreshAll, 2500);
-    setTimeout(refreshAll, 8000);
+  } catch (err) {
+    toast(`Fehler: ${err.message}`, "error");
+    if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+    return;
+  }
+  toast("Prüfung läuft …");
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 4000));
+    try {
+      const products = await api("/api/products");
+      const p = products.find((x) => x.id === id);
+      if (p && (p.last_checked || null) !== before) {
+        toast("Prüfung fertig.", "success");
+        if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+        refreshAll();
+        return;
+      }
+    } catch (e) { /* weiter pollen */ }
+  }
+  toast("Prüfung läuft noch – bitte später in der Liste schauen.", "info");
+  if (btn) { btn.disabled = false; btn.classList.remove("checking"); btn.innerHTML = "⟳"; }
+  refreshAll();
+}
+
+async function toggleActive(id) {
+  const p = productsCache.find((x) => x.id === id);
+  if (!p) return;
+  try {
+    await api(`/api/products/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ active: !p.active }),
+    });
+    toast(p.active ? "Produkt pausiert – keine automatischen Prüfungen." : "Produkt wieder aktiv.", "success");
+    refreshAll();
   } catch (err) {
     toast(`Fehler: ${err.message}`, "error");
   }
 }
 
-async function deleteProduct(ev, id, name) {
-  if (ev) ev.stopPropagation();
+async function deleteProduct(id) {
+  const p = productsCache.find((x) => x.id === id);
+  const name = (p && (p.name || p.url)) || "dieses Produkt";
   if (!confirm(`„${name}" wirklich löschen (inkl. Historie)?`)) return;
   try {
     await api(`/api/products/${id}`, { method: "DELETE" });
@@ -276,6 +340,11 @@ async function openSettings() {
     const s = await api("/api/settings");
     document.getElementById("set-firecrawl").value = "";
     document.getElementById("set-tavily").value = "";
+    document.getElementById("set-firecrawl-remove").checked = false;
+    document.getElementById("set-tavily-remove").checked = false;
+    document.getElementById("set-firecrawl-remove-row").style.display = s.firecrawl.configured ? "" : "none";
+    document.getElementById("set-tavily-remove-row").style.display = s.tavily.configured ? "" : "none";
+    document.getElementById("set-log-success").checked = s.log_success_events !== false;
     document.getElementById("set-firecrawl-state").textContent = s.firecrawl.configured
       ? `(gesetzt: ${s.firecrawl.masked}${s.firecrawl.from_env ? ", aus .env" : ""})`
       : "(nicht gesetzt)";
@@ -298,11 +367,15 @@ document.getElementById("settings-close").addEventListener("click", () => {
 document.getElementById("settings-save").addEventListener("click", async () => {
   const body = {
     demo_mode: document.getElementById("set-demo-mode").value,
+    log_success_events: document.getElementById("set-log-success").checked,
   };
   const fc = document.getElementById("set-firecrawl").value.trim();
   const tv = document.getElementById("set-tavily").value.trim();
-  if (fc) body.firecrawl_api_key = fc;
-  if (tv) body.tavily_api_key = tv;
+  // "Entfernen" schickt bewusst "" -> Backend löscht den DB-Key (Env-Fallback greift wieder).
+  if (document.getElementById("set-firecrawl-remove").checked) body.firecrawl_api_key = "";
+  else if (fc) body.firecrawl_api_key = fc;
+  if (document.getElementById("set-tavily-remove").checked) body.tavily_api_key = "";
+  else if (tv) body.tavily_api_key = tv;
   try {
     const s = await api("/api/settings", { method: "POST", body: JSON.stringify(body) });
     document.getElementById("settings-modal").close();
@@ -358,7 +431,7 @@ async function openDetail(id) {
   link.textContent = p.url;
 
   const prices = p.sparkline.map((s) => s.p);
-  const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
+  const avg = p.avg_30d != null ? p.avg_30d : (prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null);
   const stats = [
     ["Aktueller Preis", p.last_price != null ? fmtEUR.format(p.last_price) : "–"],
     ["Ø 30 Tage", avg != null ? fmtEUR.format(avg) : "–"],
@@ -402,7 +475,8 @@ async function openDetail(id) {
       },
     },
   });
-  document.getElementById("detail-modal").showModal();
+  const modal = document.getElementById("detail-modal");
+  if (!modal.open) modal.showModal();
 }
 
 document.getElementById("note-save").addEventListener("click", async () => {
@@ -420,23 +494,60 @@ document.getElementById("note-save").addEventListener("click", async () => {
 });
 
 document.getElementById("products-body").addEventListener("click", (ev) => {
+  const actionEl = ev.target.closest("[data-action]");
+  if (actionEl) {
+    const action = actionEl.dataset.action;
+    if (action === "open-link") return; // Link normal öffnen, Detail nicht triggern
+    ev.stopPropagation();
+    const id = Number(actionEl.dataset.id);
+    if (action === "check") checkProduct(id, actionEl);
+    else if (action === "delete") deleteProduct(id);
+    else if (action === "toggle-active") toggleActive(id);
+    return;
+  }
+  if (ev.target.closest("select")) return;
   const row = ev.target.closest("tr[data-id]");
   if (row) openDetail(Number(row.dataset.id));
+});
+
+document.getElementById("products-body").addEventListener("change", (ev) => {
+  const sel = ev.target.closest(".interval-select");
+  if (!sel) return;
+  const row = sel.closest("tr[data-id]");
+  if (row) setIntervalHours(Number(row.dataset.id), sel);
 });
 
 document.getElementById("detail-close").addEventListener("click", () => {
   document.getElementById("detail-modal").close();
 });
 
-document.getElementById("detail-check").addEventListener("click", async () => {
-  if (!currentDetailId) return;
-  await api(`/api/products/${currentDetailId}/check`, { method: "POST" });
-  toast("Prüfung gestartet …");
-  setTimeout(async () => {
-    await refreshAll();
-    openDetail(currentDetailId);
-  }, 4000);
+document.getElementById("detail-interval").addEventListener("change", (ev) => {
+  saveDetailInterval(ev.target.value);
 });
+
+document.getElementById("detail-check").addEventListener("click", async (ev) => {
+  if (!currentDetailId) return;
+  await checkProduct(currentDetailId, ev.currentTarget);
+  refreshAll();
+  openDetail(currentDetailId);
+});
+
+// Klick auf den Backdrop schließt den Dialog (natives <dialog> tut das nicht)
+for (const dlg of document.querySelectorAll("dialog")) {
+  dlg.addEventListener("click", (ev) => {
+    if (ev.target === dlg) dlg.close();
+  });
+}
+
+// Enter in den Settings-Feldern = Speichern
+for (const id of ["set-firecrawl", "set-tavily"]) {
+  document.getElementById(id).addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      document.getElementById("settings-save").click();
+    }
+  });
+}
 
 refreshAll();
 setInterval(refreshAll, 30000);

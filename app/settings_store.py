@@ -22,6 +22,10 @@ def demo_mode() -> str:
     return m if m in ("auto", "on", "off") else "auto"
 
 
+def log_success_events() -> bool:
+    return _db_setting("log_success_events") != "0"
+
+
 def demo_active() -> bool:
     m = demo_mode()
     if m == "on":
@@ -46,4 +50,5 @@ def status() -> dict:
         "tavily": {"configured": bool(tv), "masked": mask(tv), "from_env": bool(not _db_setting("tavily_api_key") and TAVILY_API_KEY)},
         "demo_mode": demo_mode(),
         "demo_active": demo_active(),
+        "log_success_events": log_success_events(),
     }
