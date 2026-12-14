@@ -90,14 +90,36 @@ Hinweis: In der DB gespeicherte Keys haben Vorrang vor der `.env`; Feld leer spe
 
 ## 🔄 Update & Deinstallation
 
+Auf dem **Proxmox-Host als root** den Einzeiler mit der bestehenden CT-ID erneut
+ausführen (erkennt die Installation über die CT-Beschreibung und aktualisiert
+sie idempotent — `.env`, Keys und die Datenbank mit allen Jobs/Produkten in
+`data/prices.db` bleiben erhalten):
+
 ```bash
-# Update Option 1: Einzeiler erneut ausführen (erkennt bestehende Installation)
-# Update Option 2 (im Container):
+# Bestand-CT aktualisieren (Beispiel CT 144):
+CTID=144 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/FireCrawlApp-Proxmox/main/install/firecrawlapp.sh)"
+
+# Kontrolle danach:
+pct config 144 | grep hostname          # muss: hostname: preisjaeger
+pct exec 144 -- hostname                # muss: preisjaeger
+pct exec 144 -- systemctl is-active firecrawlapp
+
+# Update Option 2 (im Container, danach erst nach einem Host-Update der
+# Einzeiler-Stand aktuell ist):
 pct exec <CTID> -- update-firecrawlapp
 
 # Deinstallation:
 pct stop <CTID> && pct destroy <CTID>
 ```
+
+> **Hinweise:** Der Container-Hostname heißt neuerdings `preisjaeger`
+> (Altinstallationen mit `firecrawlapp` werden beim Update automatisch
+> umbenannt; interne Pfade/Service `firecrawlapp` bleiben, damit .env/DB
+> gefunden werden). Die Firecrawl-v1-API wurde abgeschaltet (HTTP 410) —
+> die App nutzt `/v2`; eine noch auf `/v1` stehende `FIRECRAWL_API_URL`
+> in der `.env` wird vom Installer und zur Laufzeit automatisch auf `/v2`
+> migriert. Manuell geht es auch per Rechtsklick auf den CT → Config →
+> Name/Hostname ändern.
 
 ## 🐞 Debugging
 

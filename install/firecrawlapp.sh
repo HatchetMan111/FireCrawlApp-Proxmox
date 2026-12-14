@@ -33,7 +33,7 @@ TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 BRG="${BRG:-vmbr0}"
 NET_IP="${NET_IP:-dhcp}"
 NET_GW="${NET_GW:-}"
-HN="${HN:-firecrawlapp}"
+HN="${HN:-preisjaeger}"
 var_os="${var_os:-debian}"
 var_version="${var_version:-12}"
 var_unprivileged="${var_unprivileged:-1}"
@@ -126,6 +126,14 @@ if pct status "$CTID" &>/dev/null; then
     MODE="update"
     msg_info "CT ${CTID} ist eine bestehende ${APP}-Installation → Update-Modus"
     pct status "$CTID" | grep -q "status: stopped" && { msg_info "Starte gestoppten Container"; pct start "$CTID"; }
+    # Hostname auf den aktuellen Namen ziehen (Altinstallationen hießen
+    # "firecrawlapp"). Interne Pfade/Service (SLUG) bleiben unveraendert,
+    # sonst wuerden .env/DB auf dem Bestand-CT nicht mehr gefunden.
+    CUR_HN=$(pct config "$CTID" 2>/dev/null | awk -F': ' '/^hostname:/ {print $2}')
+    if [[ -n "$CUR_HN" && "$CUR_HN" != "$HN" ]]; then
+      msg_info "Benenne Container um: ${CUR_HN} → ${HN}"
+      pct set "$CTID" --hostname "$HN" >/dev/null 2>&1 || msg_error "pct set --hostname fehlgeschlagen (weiter, Innere wird unten gesetzt)"
+    fi
   else
     OLD_CTID=$CTID
     CTID=$(pvesh get /cluster/nextid)
@@ -153,7 +161,9 @@ if [[ "$MODE" == "install" ]]; then
   pveam update >/dev/null 2>&1 || true
   msg_ok "Template-Liste aktuell"
 
-  TEMPLATE=$(pveam available --section system 2>/dev/null | awk '/debian-12-standard/ {print $2; exit}')
+  # Host-Architektur beachten (arm64-Host + amd64-Template startet nie).
+  TPL_ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
+  TEMPLATE=$(pveam available --section system 2>/dev/null | awk -v a="_${TPL_ARCH}" '/debian-12-standard/ && index($0, a) {print $2; exit}')
   [[ -n "$TEMPLATE" ]] || die "Kein Debian-12-Template gefunden. Ist das CFS-Template-Repo eingebunden?"
   if ! pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -q "$TEMPLATE"; then
     msg_info "Lade Debian-12-Template herunter (${TEMPLATE})"
@@ -188,6 +198,19 @@ msg_info "Starte Container ${CTID}"
 pct start "$CTID" >/dev/null 2>&1 &
 spinner $!
 msg_ok "Container gestartet"
+
+if [[ "$MODE" == "update" ]]; then
+  # Hostname auch live im Gast setzen (pct set allein aendert nur die
+  # Proxmox-Konfig; /etc/hostname + `hostname` im CT folgen erst damit).
+  if pct exec "$CTID" -- hostname 2>/dev/null | grep -qFx "$HN"; then
+    msg_ok "Hostname bereits ${HN}"
+  else
+    msg_info "Setze Hostname im Container auf ${HN}"
+    pct exec "$CTID" -- hostnamectl set-hostname "$HN" >/dev/null 2>&1 \
+      || pct exec "$CTID" -- sh -c "echo ${HN} > /etc/hostname" >/dev/null 2>&1 || true
+    msg_ok "Hostname: $(pct exec "$CTID" -- hostname 2>/dev/null || echo ${HN})"
+  fi
+fi
 
 msg_info "Warte auf Netzwerk im Container"
 IP=""
@@ -251,6 +274,7 @@ echo -e ""
 echo -e "${GN}──────────────────────────────────────────────────────────${CL}"
 echo -e "${GN}  WebUI : ${BL}http://${IP}:${PORT}${CL}"
 echo -e "${GN}  CT-ID : ${BL}${CTID}${CL}"
+echo -e "${GN}  Name  : ${BL}${HN}${CL} (in Proxmox ggf. per Rechtsklick → Config → Name anzeigen)"
 echo -e "${GN}──────────────────────────────────────────────────────────${CL}"
 echo -e ""
 echo -e "${YW}API-Keys eintragen (optional, sonst Demo-Modus):${CL}"

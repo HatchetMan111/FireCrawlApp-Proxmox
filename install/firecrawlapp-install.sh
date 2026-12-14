@@ -77,7 +77,10 @@ msg_ok "Installed Dependencies"
 
 msg_info "Setting up ${APP} in ${APP_DIR}"
 mkdir -p "$APP_DIR"
-curl -fsSL --retry 3 --max-time 120 "$APP_SOURCE_URL" | tar -xz --strip-components=1 -C "$APP_DIR"
+# data/ (.env-Jobs/DB) und .env NIE aus dem Tarball ueberschreiben – die
+# gesammelten Jobs/Preise auf dem Bestand-CT muessen erhalten bleiben.
+curl -fsSL --retry 3 --max-time 120 "$APP_SOURCE_URL" | tar -xz --strip-components=1 \
+  --exclude='*/data/*' --exclude='*/.env' -C "$APP_DIR"
 [[ -f "${APP_DIR}/app/main.py" ]] || fail_hard "App-Code nicht gefunden (APP_SOURCE_URL=${APP_SOURCE_URL:-leer})."
 msg_ok "App-Code nach ${APP_DIR} entpackt (bestehende .env/data bleiben erhalten)"
 
@@ -92,6 +95,11 @@ if [[ ! -f "${APP_DIR}/.env" ]]; then
   echo "INFO: Neue .env angelegt – API-Keys optional eintragen."
 else
   echo "INFO: Bestehende .env unverändert übernommen."
+fi
+# Firecrawl v1-API wurde abgeschaltet (HTTP 410) – Alt-.env auf v2 ziehen.
+if grep -q 'api\.firecrawl\.dev/v1' "${APP_DIR}/.env" 2>/dev/null; then
+  sed -i 's#api\.firecrawl\.dev/v1#api.firecrawl.dev/v2#g' "${APP_DIR}/.env"
+  echo "INFO: FIRECRAWL_API_URL in der .env auf v2 migriert."
 fi
 msg_ok "Python venv & Dependencies"
 
@@ -128,7 +136,8 @@ cat <<UPDATE > "${BIN_DIR}/update-${SLUG}"
 #!/usr/bin/env bash
 set -euo pipefail
 cd ${APP_DIR}
-curl -fsSL --retry 3 '${APP_SOURCE_URL}' | tar -xz --strip-components=1 -C ${APP_DIR}
+curl -fsSL --retry 3 '${APP_SOURCE_URL}' | tar -xz --strip-components=1 --exclude='*/data/*' --exclude='*/.env' -C ${APP_DIR}
+sed -i 's#api\.firecrawl\.dev/v1#api.firecrawl.dev/v2#g' ${APP_DIR}/.env 2>/dev/null || true
 .venv/bin/pip install --no-cache-dir -q -r requirements.txt
 systemctl restart ${SERVICE}
 echo "${APP} aktualisiert & neu gestartet."
