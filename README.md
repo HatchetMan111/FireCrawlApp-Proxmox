@@ -117,8 +117,8 @@ sie idempotent — `.env`, Keys und die Datenbank mit allen Jobs/Produkten in
 CTID=144 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/FireCrawlApp-Proxmox/main/install/firecrawlapp.sh)"
 
 # Kontrolle danach:
-pct config 144 | grep hostname          # muss: hostname: preisjaeger
-pct exec 144 -- hostname                # muss: preisjaeger
+pct config 144 | grep hostname          # muss: hostname: firecrawlpreissuche
+pct exec 144 -- hostname                # muss: firecrawlpreissuche
 pct exec 144 -- systemctl is-active firecrawlapp
 
 # Update Option 2 (im Container, danach erst nach einem Host-Update der
@@ -129,10 +129,11 @@ pct exec <CTID> -- update-firecrawlapp
 pct stop <CTID> && pct destroy <CTID>
 ```
 
-> **Hinweise:** Der Container-Hostname heißt neuerdings `preisjaeger`
-> (Altinstallationen mit `firecrawlapp` werden beim Update automatisch
+> **Hinweise:** Der Container-Hostname heißt `firecrawlpreissuche`
+> (Altinstallationen mit `firecrawlapp`/`preisjaeger` werden beim Update automatisch
 > umbenannt; interne Pfade/Service `firecrawlapp` bleiben, damit .env/DB
-> gefunden werden). Die Firecrawl-v1-API wurde abgeschaltet (HTTP 410) —
+> gefunden werden). Nur umbenennen geht auch ohne Update:
+> `pct set 144 --hostname firecrawlpreissuche && pct exec 144 -- hostnamectl set-hostname firecrawlpreissuche`. Die Firecrawl-v1-API wurde abgeschaltet (HTTP 410) —
 > die App nutzt `/v2`; eine noch auf `/v1` stehende `FIRECRAWL_API_URL`
 > in der `.env` wird vom Installer und zur Laufzeit automatisch auf `/v2`
 > migriert. Manuell geht es auch per Rechtsklick auf den CT → Config →
